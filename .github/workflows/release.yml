@@ -8,11 +8,10 @@ on:
 jobs:
   build:
     name: Run Build
-    uses: OxideMod/Actions/.github/workflows/game-build.yaml@main
+    uses: OxideMod/Actions/.github/workflows/game-build.yml@main
     with:
       game: "Hurtworld"
-    secrets:
-      REPO_ACCESS_TOKEN: ${{ secrets.REPO_ACCESS_TOKEN }}
+    secrets: inherit
 
   release:
     name: Create Release
@@ -30,7 +29,7 @@ jobs:
         with:
           files: |
             artifacts/Oxide.*.zip
-          tag_name: 2.0.${{ vars.VERSION }}
+          tag_name: ${{ needs.build.outputs.version }}
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
           body: |
