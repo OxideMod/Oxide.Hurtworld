@@ -8,7 +8,8 @@ param (
     [string]$steam_appid = "0",
     [string]$steam_branch = "public",
     [string]$steam_depot = "",
-    [string]$steam_access = "anonymous"
+    [string]$steam_access = "anonymous",
+    [string]$references_override = ""
 )
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -34,12 +35,13 @@ $resources_dir = Join-Path $root_dir "resources"
 $deps_dir = Join-Path $project_dir "Dependencies"
 $platform_dir = Join-Path $deps_dir $platform
 $managed_dir = Join-Path $platform_dir $managed_dir # TODO: Make sure passed path is Linux-compatible
+$docs_dir = Join-Path $root_dir "docs"
 $patcher_exe = Join-Path $tools_dir "OxidePatcher.exe"
 $references_file = Join-Path $tools_dir ".references"
-New-Item "$tools_dir", "$managed_dir" -ItemType Directory -Force | Out-Null
+New-Item "$tools_dir", "$managed_dir", "$docs_dir" -ItemType Directory -Force | Out-Null
 
 # Set URLs of dependencies and tools to download
-$steam_depotdl_url = "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_2.5.0/depotdownloader-2.5.0.zip"
+$steam_depotdl_url = "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-windows-x64.zip"
 $de4dot_url = "https://github.com/0xd4d/de4dot/suites/507020524/artifacts/2658127"
 $patcher_url = "https://github.com/OxideMod/Oxide.Patcher/releases/download/latest/OxidePatcher.exe"
 
@@ -78,8 +80,13 @@ function Find-Dependencies {
         Write-Host "Getting references for $steam_branch branch of $steam_appid"
         try {
             # TODO: Exclude dependencies included in repository
-            ($xml.selectNodes("//Reference") | Select-Object Include -ExpandProperty Include) -Replace "\S+$", "regex:$&.dll" | Out-File $references_file
-            Write-Host "References:" ((Get-Content $references_file).Replace('regex:', '') -Join ', ')
+            if ($references_override) {
+                $references_override | Out-File $references_file
+                Write-Host "References:" ((Get-Content $references_file) -Join ', ')
+            } else {
+                ($xml.selectNodes("//Reference") | Select-Object Include -ExpandProperty Include) -Replace "\S+$", "regex:$&.dll" | Out-File $references_file
+                Write-Host "References:" ((Get-Content $references_file).Replace('regex:', '') -Join ', ')
+            }
         } catch {
             Write-Host "Error: Could not get references or none found in $project.csproj"
             Write-Host $_.Exception | Format-List -Force
@@ -95,7 +102,7 @@ function Find-Dependencies {
 
 function Get-Downloader {
     # Check if DepotDownloader is already downloaded
-    $steam_depotdl_dll = Join-Path $tools_dir "DepotDownloader.dll"
+    $steam_depotdl_dll = Join-Path $tools_dir "DepotDownloader.exe"
     $steam_depotdl_zip = Join-Path $tools_dir "DepotDownloader.zip"
     if (!(Test-Path $steam_depotdl_dll) -or (Get-Item $steam_depotdl_dll).LastWriteTime -lt (Get-Date).AddDays(-7)) {
         # Download and extract DepotDownloader
@@ -151,6 +158,10 @@ function Get-Dependencies {
                 exit 1
             }
         }
+        elseif ($steam_access.ToLower() -eq "anonymous")
+        {
+            $steam_access = ""
+        }
 
         # Cleanup existing game files, else they are not always the latest
         #Remove-Item $managed_dir -Recurse -Force
@@ -160,7 +171,7 @@ function Get-Dependencies {
         # Attempt to run DepotDownloader to get game DLLs
         try {
             Write-Host "$steam_access -app $steam_appid -branch $steam_branch $steam_depot -os $platform -dir $deps_dir"
-            Start-Process dotnet -WorkingDirectory $tools_dir -ArgumentList "$steam_depotdl_dll $steam_access -app $steam_appid -branch $steam_branch $steam_depot -os $platform -dir $platform_dir -filelist $references_file" -NoNewWindow -Wait
+            Start-Process $steam_depotdl_dll -WorkingDirectory $tools_dir -ArgumentList "$steam_access -app $steam_appid -branch $steam_branch $steam_depot -os $platform -dir $platform_dir -filelist $references_file" -NoNewWindow -Wait
         } catch {
             Write-Host "Error: Could not start or complete getting dependencies"
             Write-Host $_.Exception | Format-List -Force
@@ -311,7 +322,7 @@ function Start-Patcher {
         if ($IsLinux) {
             Start-Process mono -WorkingDirectory $managed_dir -ArgumentList "$patcher_exe -c -p `"$managed_dir`" $patcher_file" -NoNewWindow -Wait
         } elseif ($IsWindows) {
-            Start-Process $patcher_exe -WorkingDirectory $managed_dir -ArgumentList "-c -p `"$managed_dir`" $patcher_file" -NoNewWindow -Wait
+            Start-Process $patcher_exe -WorkingDirectory $managed_dir -ArgumentList "-c -p `"$managed_dir`" -docs $docs_dir/docs.json $patcher_file" -NoNewWindow -Wait
         }
     } catch {
         Write-Host "Error: Could not start or complete patching process"
